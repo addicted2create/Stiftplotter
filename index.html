@@ -1064,7 +1064,60 @@ var Engine = (function () {
   function cl(v, max) { return v < 0 ? 0 : (v > max ? max : v); }
   function pad2(n) { return (n < 10 ? "0" : "") + n; }
 
-  function gcodeWrite(paths, m, label, version) {
+  // Bambu Studio: M73 P = Fortschritt in Prozent, R = verbleibende Minuten.
+  // Dieselbe Gesamtzeit wie in der Webseitenvorschau; die bekannten G1-Wege
+  // verteilen diese Zeit relativ nach Weg und Vorschub. Unbekannte Homing-/
+  // Wartezeiten werden nicht geraten und die Fahrbefehle nie verändert.
+  function progressTimeText(seconds) {
+    var s = Math.max(1, Math.round(seconds)), parts = [];
+    [[86400,"d"],[3600,"h"],[60,"m"],[1,"s"]].forEach(function (unit) {
+      var n = Math.floor(s / unit[0]);
+      if (n || parts.length || unit[0] === 1) parts.push(n + unit[1]);
+      s %= unit[0];
+    });
+    return parts.join(" ");
+  }
+  function withProgress(lines, seconds) {
+    if (!Number.isFinite(seconds) || seconds <= 0) return lines;
+    var totalSeconds = Math.max(1, Math.round(seconds));
+    var weights = new Float64Array(lines.length), pos = {}, feed = 0, total = 0;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (/^(?:G28|M400 U1)\b/.test(line)) pos = {}; // Firmware kann die Position ändern.
+      if (!/^G1 /.test(line)) continue;
+      var cmd = line.split(";")[0], args = / ([XYZF])([-+]?\d+(?:\.\d+)?)/g, a, d2 = 0;
+      while ((a = args.exec(cmd)) !== null) {
+        var axis = a[1], value = Number(a[2]);
+        if (axis === "F") feed = value;
+        else {
+          if (Number.isFinite(pos[axis])) d2 += Math.pow(value - pos[axis], 2);
+          pos[axis] = value;
+        }
+      }
+      if (feed > 0) { weights[i] = Math.sqrt(d2) * 60 / feed; total += weights[i]; }
+    }
+    var timeText = progressTimeText(totalSeconds);
+    var out = ["; HEADER_BLOCK_START", "; model printing time: " + timeText + "; total estimated time: " + timeText,
+      "; Zeit ohne unbekannte Homing-Zeit und manuelle Pausen", "; HEADER_BLOCK_END"];
+    var elapsed = 0, lastP = 0, lastR = Math.max(1, Math.round(totalSeconds / 60));
+    function report(p, r) { out.push("M73 P" + p + " R" + r); lastP = p; lastR = r; }
+    for (var k = 0; k < lines.length; k++) {
+      out.push(lines[k]);
+      if (lines[k] === "G90 ; absolut") report(lastP,lastR);
+      if (/^M400 U1\b/.test(lines[k])) report(lastP,lastR); // Nach manueller Fortsetzung erneut melden.
+      elapsed += weights[k];
+      if (total > 0 && weights[k] > 0) {
+        var fraction = Math.min(1, elapsed / total);
+        var percent = Math.min(99, Math.floor(fraction * 100));
+        var remaining = Math.max(1, Math.round(totalSeconds * (1 - fraction) / 60));
+        if (percent !== lastP || remaining !== lastR) report(percent,remaining);
+      }
+    }
+    report(100,0); // Erst nach dem abschließenden M400 ist der Auftrag fertig.
+    return out;
+  }
+
+  function gcodeWrite(paths, m, label, version, seconds) {
     var slow = Math.min(1.0, m.zUp - m.zDown);
     var g = [];
     var now = new Date();
@@ -1106,7 +1159,7 @@ var Engine = (function () {
     g.push("G1 Z" + f3(m.zUp + 10) + " F" + Fd(m.fZ));
     g.push("G1 X" + C(m.bedX / 2) + " Y" + C(m.bedY - 10) + " F" + Fd(m.fTravel) + " ; parken");
     g.push("M400 ; warten bis fertig");
-    return g.join("\n") + "\n";
+    return withProgress(g, seconds).join("\n") + "\n";
   }
 
   /** Teil 1: nur Homing, danach faehrt das Bett 50 mm weiter nach unten (kein M84). */
@@ -2355,7 +2408,7 @@ function saveGcode() {
 }
 function writeFiles(res, m) {
   var name = designName + (isCut() ? "_Schnitt" : "");
-  var text = Engine.gcodeWrite(res.paths, m, name, VERSION);
+  var text = Engine.gcodeWrite(res.paths, m, name, VERSION, res.seconds);
   var homing = (m.home && m.pause) ? Engine.gcodeHoming(m, name, VERSION) : null;
   if (homing === null) {
     download(name + ".gcode", text);

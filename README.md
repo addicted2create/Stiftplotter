@@ -30,6 +30,8 @@ Das Homing darf **nicht** mit montiertem Stifthalter stattfinden, da der Kopf da
    - `…_Teil2_Zeichnen.gcode`
 6. Beide Dateien auf den Drucker bringen (je nach Gerät per USB-Stick, Netzwerk oder Bambu Studio). Je nach Drucker wird eine rohe `.gcode`-Datei eventuell nicht akzeptiert.
 
+Die Zeichendatei enthält die aus der Vorschau geschätzte Gesamtzeit und während des Zeichnens aktualisierte Statusmeldungen `M73 P… R…` (Prozent und Restminuten). Homing und manuelle Wartezeit sind nicht in der Schätzung enthalten. Die tatsächliche Anzeige hängt von der Druckerfirmware ab.
+
 ### 4. Teil 1 ausführen (Homing, **ohne** Stifthalter)
 Teil 1 starten. Der Drucker referenziert sich, das Bett fährt anschließend ein Stück nach unten. Warten, bis der Vorgang beendet ist.
 
